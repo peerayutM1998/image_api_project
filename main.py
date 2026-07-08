@@ -1,61 +1,62 @@
 import time
 import os
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query
-from typing import List
+from fastapi import FastAPI, UploadFile, File, Form, Query
+import uvicorn
 
-app = FastAPI(title="Image API Tester")
+app = FastAPI(title="DA Custom Step API Tester")
 SAVE_DIR = "saved_images"
 
 # สร้างโฟลเดอร์สำหรับเก็บภาพถ้ายังไม่มี
 os.makedirs(SAVE_DIR, exist_ok=True)
 
-@app.post("/upload-images/")
-async def upload_images(
-    images: List[UploadFile] = File(...),
-    # เพิ่ม Query Parameter เพื่อให้เลือกว่าจะเซฟภาพหรือไม่ (ค่าเริ่มต้นคือ False)
+@app.post("/upload/")
+async def upload_image(
+    # รับไฟล์ภาพ 1 ไฟล์ (ชื่อฟิลด์ต้องตรงกับใน C#: "file")
+    file: UploadFile = File(...),
+    # รับค่า cam และ index เป็น Form Data (ชื่อฟิลด์ต้องตรงกับใน C#)
+    cam: str = Form(default="unknown"),
+    index: int = Form(default=0),
+    # Query Parameter เพื่อให้เลือกว่าจะเซฟภาพหรือไม่
     save_images: bool = Query(False, description="Set to True to save images to disk")
 ):
     # เริ่มจับเวลา
     start_time = time.time()
     
-    # เช็คว่าได้ครบ 14 ภาพหรือไม่
-    if len(images) != 14:
-        raise HTTPException(status_code=400, detail=f"Expected exactly 14 images, but received {len(images)}.")
+    # อ่านข้อมูลภาพเข้า Memory
+    content = await file.read()
+    file_size_kb = len(content) / 1024
+
+    print(f"\n📩 [รับข้อมูล] Cam: {cam} | Index: {index} | ไฟล์: {file.filename} ({file_size_kb:.2f} KB)")
     
-    print(f"\n รับภาพสำเร็จจำนวน: {len(images)} ภาพ (โหมดเซฟภาพ: {save_images})")
-    
-    total_size = 0
-    file_names = []
-    
-    for i, image in enumerate(images):
-        # อ่านข้อมูลภาพเข้า Memory
-        content = await image.read()
-        total_size += len(content)
-        file_names.append(image.filename)
+    saved_path = None
+    # ถ้าเลือกโหมดเซฟภาพ ให้เขียนข้อมูลที่อ่านมาลงไฟล์
+    if save_images:
         
-        # ถ้าเลือกโหมดเซฟภาพ ให้เขียนข้อมูลที่อ่านมาลงไฟล์
-        if save_images:
-            # ตั้งชื่อไฟล์ใหม่ป้องกันชื่อซ้ำ
-            file_path = os.path.join(SAVE_DIR, f"batch_{int(start_time)}_{i+1}_{image.filename}")
-            with open(file_path, "wb") as buffer:
-                buffer.write(content)
+        new_filename = f"{cam}_idx{index}_{file.filename}"
+        file_path = os.path.join(SAVE_DIR, new_filename)
+        with open(file_path, "wb") as buffer:
+            buffer.write(content)
+        saved_path = file_path
+        print(f"💾 เซฟไฟล์สำเร็จ: {saved_path}")
                 
     end_time = time.time()
     elapsed_time = end_time - start_time
     
-    print(f" ขนาดรวมของภาพที่ได้รับ: {total_size / (1024 * 1024):.2f} MB")
-    print(f" เวลาที่ใช้ในการประมวลผลไฟล์ (Server): {elapsed_time:.4f} วินาที")
-
+    # ส่ง Response กลับไปให้ C# (ข้อมูลนี้จะไปอยู่ในตัวแปร _responseText)
     return {
-        "message": "Successfully received 14 images.",
-        "received_count": len(images),
-        "total_size_mb": round(total_size / (1024 * 1024), 2),
+        "message": "Successfully received image from Design Assistant.",
+        "cam": cam,
+        "index": index,
+        "filename": file.filename,
+        "size_kb": round(file_size_kb, 2),
         "elapsed_time_server_seconds": round(elapsed_time, 4),
         "saved_to_disk": save_images,
         "status": "success"
     }
 
 if __name__ == "__main__":
-    import uvicorn
     print("Starting Server on http://127.0.0.1:8000")
+    print("URL ที่ต้องนำไปใส่ในโปรแกรม DA คือ: http://127.0.0.1:8000/upload/")
+    print("ถ้าต้องการให้เซฟภาพลงเครื่องด้วย ให้ใช้: http://127.0.0.1:8000/upload/?save_images=true")
+    print("-" * 50)
     uvicorn.run(app, host="0.0.0.0", port=8000)
